@@ -19,7 +19,7 @@ import warnings
 warnings.filterwarnings("ignore")
 
 ROOT = Path(__file__).resolve().parents[1]
-DATA = ROOT / "data"
+DATA = ROOT / "data" / "raw"
 OUT = ROOT / "submissions"
 OUT.mkdir(exist_ok=True)
 

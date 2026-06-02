@@ -20,7 +20,7 @@ warnings.filterwarnings("ignore")
 optuna.logging.set_verbosity(optuna.logging.WARNING)
 
 ROOT = Path(__file__).resolve().parents[1]
-DATA = ROOT / "data"
+DATA = ROOT / "data" / "raw"
 OUT = ROOT / "submissions"
 OUT.mkdir(exist_ok=True)
 
