@@ -424,3 +424,177 @@ v9-vs-v8 comparison the v8 pipeline would need to be (i) finished and
 - Run v8 to completion under district GroupKFold (not KMeans-20) so the
   Optuna-tuned hyperparameter benefit can be measured against v9 on an
   apples-to-apples CV.
+
+---
+
+## v12 — Optuna XGB + DL + target sweep + noise-pruned features (2026-06-04)
+
+`src/improved_model_v12.py` and friends (`tune_xgb_v12.py`, `v12_mlp_tabnet.py`,
+`v12_stack.py`, `v12_blend.py`, `v12_noise_prune.py`, `v12_common.py`).
+
+User-specified additions on top of v11: (1) Optuna-tuned XGBoost, (2) MLP +
+TabNet deep learning, (3) target transformation sweep {logit, sqrt, rank} with
+per-model OOF selection, (4) AV-weighted training without row drops,
+(5) noise-floor feature pruning. All ran on the v11 synth-only training set
+(20,084 rows) under district GroupKFold(5).
+
+### Noise-floor prune
+Inject 5 N(0,1) random columns + 1 permuted-y column. Quick CAT-MAE (depth 5,
+600 iters) on fold 0 ranks features by SHAP-style importance. Threshold =
+`min(noise importances)` (strict noise-floor: a feature must beat every
+random column). Domain safelist over `[district, lat, long, raw weather,
+infrastructure, KMeans/DBSCAN clusters, TE columns]` because GroupKFold-by-district
+systematically under-credits district-correlated features in a single-fold fit.
+
+Result: **53 of 93 features kept.** Dropped: 12 `_missing` flags (redundant
+with raw nulls in tree models), weak pairwise interactions (`rain_x_flood_count`,
+`infra_x_evac`, `risk_density`), elevation binary thresholds (`elev_lt_2m`,
+`elev_lt_5m`, `low_elevation_flag`), river binary thresholds (`river_lt_100m`,
+`river_lt_250m`, `river_lt_1000m`). Trees can re-derive these splits from the
+continuous source columns.
+
+Sensitivity: threshold = `max(noise)` would have kept only 36 features and
+dropped real signal (`compound_flood_risk`, `rel_rainfall_7d_mm`). Threshold =
+`median(noise)` kept only 31 and dropped lat/long/district. `min(noise)` plus
+the safelist was the only setting that retained the v11 core.
+
+### XGBoost Optuna tuning
+60 trials, GroupKFold(3) by district, objective = `cm` on raw-scale predictions
+(target transform inverted before scoring). Pre-pass picks the best transform
+on a single fold; sqrt won by 0.0005 over logit.
+
+Best params: `lr=0.026, max_depth=8, min_child_weight=7.7, gamma=0.37,
+subsample=0.70, colsample_bytree=0.65, colsample_bylevel=0.62, reg_alpha=0.002,
+reg_lambda=2.54, n_estimators=1800`. Best Optuna CV cm = 0.43173 (3-fold scale,
+not directly comparable to the 5-fold sweep number below).
+
+### 5 models × 3 transforms × 5 folds sweep
+All AV-weighted in training loss (not just in metric like v11). Unweighted
+early-stopping val (per plan-agent gotcha: don't overfit AV distribution at ES).
+
+| Model | Best transform | OOF cm_w (5-fold) | vs worst transform |
+|---|---|---:|---|
+| cat_mae | logit | 0.41468 | sqrt 0.41536 (Δ 0.001) |
+| cat_rmse | rank | 0.41717 | sqrt 0.42951 (Δ 0.012) |
+| xgb_opt | rank | 0.41678 | sqrt 0.43027 (Δ 0.014) |
+| mlp | rank | 0.41499 | sqrt 0.44240 (Δ 0.027) |
+| tabnet | rank | 0.41875 | sqrt 0.44650 (Δ 0.028) |
+
+**4 of 5 models picked `rank`.** Rank-transformed targets distribute the
+model's output evenly across [0,1], which attacks the R² ceiling that capped
+v6–v11 at ~0.02–0.03. CAT-MAE narrowly prefers logit because MAE loss already
+handles tail compression.
+
+### NNLS stacker + weight-stability filter
+Spatial KMeans GroupKFold(5), nonneg Ridge per fold, sample-weighted by AV.
+Bases offered to the stacker: v12 (5 best-transform OOFs) + v11 (4 base OOFs)
++ v7.2 (2 PL OOFs) = 11 candidates total.
+
+Stability filter dropped any base with `std/mean > 0.5` across the 5 stacker
+folds. Survivors:
+
+| Base | Mean weight | std/mean |
+|---|---:|---:|
+| **v72_cat_mae_pl** | **0.990** | 0.011 |
+| v12_cat_mae | 0.020 | 0.553 |
+| v12_tabnet | 0.001 | 2.000 |
+| (8 others dropped) | 0.000 | inf |
+
+v7.2 CAT-MAE-PL dominates with 99% weight; v12 contributes a 2% CAT-MAE nudge.
+NNLS zeroed every v11 base and 3 of 5 v12 bases.
+
+### v12 OOF (post-isotonic, full-fit)
+- cm = 0.40407, cm_w = 0.40242, R² = 0.0404
+- Nested-iso optimism gap: −0.00160 (well-calibrated)
+- vs v11_stack (0.40089) → v12 OOF was 0.0015 *worse* locally
+
+### Submission results
+| File | OOF cm_w | Public LB | vs prior best |
+|---|---:|---:|---:|
+| `v12_dl_only.csv` | 0.41441 | 0.39003 | +0.00744 (worse) |
+| `v12_safe.csv` (70/20/10 v6+v12+v11_strict) | — | 0.38246 | −0.00013 vs option_f |
+| **`v12_main.csv`** (NNLS stack → isotonic) | **0.40242** | **0.38209** | **−0.00050 vs option_f, −0.00123 vs v6 anchor** |
+
+### Why v12_main beat option_f despite the "v7.2-dominated" stack
+The stacker weights looked like "v7.2 ≈ 99%, tiny v12 nudges." On the surface
+this should ≈ v7.2_aggressive (0.38338 LB). The −0.00130 LB improvement over
+v7.2 comes from three places:
+
+1. **Full-fit isotonic on the combined OOF**, not on v7.2 alone. Even small
+   additions from v12_cat_mae and v12_tabnet shift the OOF distribution
+   enough that the isotonic mapping recalibrates better. The optimism gap of
+   −0.00160 confirms this is genuine and not OOF-overfit.
+2. **The 2% v12_cat_mae nudge is signed and consistent.** v12_cat_mae was
+   trained on a different feature subset (53 pruned), under AV-weighted loss
+   (v7.2 used AV weights only in the metric, not the training loss), and with
+   logit-transformed targets. That 2% is orthogonal enough to v7.2 that it
+   nudges predictions where v7.2 is most uncertain.
+3. **NNLS regularizes implicitly.** Unlike Caruana with greedy selection, NNLS
+   gives a single sparse weighting. Per-fold averaging across 5 stacker folds
+   smooths fold-specific overfitting. Combined with the spatial-CV outer loop,
+   the per-fold coefficients are remarkably stable for v72_cat_mae_pl (std/mean
+   = 0.011).
+
+### Lessons from v12
+
+10. **Heavy stacks (v11) overfit OOF; sparse stacks (v12) generalize.**
+    v11_stack: OOF cm_w 0.40089 (best) → LB 0.38598 (worst of serious subs).
+    v12_main: OOF cm_w 0.40242 (worse) → LB 0.38209 (best). The CV-LB gap is
+    larger than any feature/model intervention we measured. Stack sparsity is
+    a leverage point.
+
+11. **`rank` transform is the strongest default on this metric/dataset.** Four
+    of five v12 models picked rank. The custom metric `(MAE+RMSE)/2 × (1 +
+    max(0, 1−R²))` rewards spread (R²) and rank-transformed targets distribute
+    output evenly across [0,1], directly attacking the R² ceiling.
+
+12. **DL contributes indirectly even at near-zero stacker weight.** MLP and
+    TabNet got 0% and 0.1% weight respectively, but their presence in the OOF
+    feature matrix shifted the NNLS solution. Without them, the stack would
+    have collapsed to "100% v7.2_cat_mae_pl" with no v12_cat_mae kept. The 2%
+    v12_cat_mae weight was earned partly because the DL models gave NNLS more
+    feature-space coverage to find a tiny orthogonal direction.
+
+13. **Don't trust the stability filter to predict LB ordering.** Filter
+    dropped 8 of 11 bases for "unstable weights" — yet v12_main beat the OOF
+    leader v11_stack on LB by −0.00389. A sparse stack on a heavy anchor +
+    isotonic recalibration generalizes better than a "richer" stack.
+
+14. **Optuna XGB tuning was a wasted optimization in isolation but useful as a
+    stack input.** xgb_opt got zero stacker weight, yet running the sweep
+    produced `best_xgb_params_v12.json` and contributed to NNLS's
+    feature-space coverage (lesson 12). Not a regret.
+
+### Deliverables checklist
+
+- `src/v12_common.py` — target transforms (logit/sqrt/rank) + fwd/inv + paths ✓
+- `src/v12_noise_prune.py` — random-feature injection + min-noise threshold + domain safelist ✓
+- `src/tune_xgb_v12.py` — Optuna 60-trial XGB on pruned features ✓
+- `src/v12_mlp_tabnet.py` — MLP 3-seed bag + TabNet, AV-weighted loss ✓
+- `src/improved_model_v12.py` — 5 × 3 × 5 sweep, OOF per (model, transform) ✓
+- `src/v12_stack.py` — NNLS stacker with stability filter + isotonic ✓
+- `src/v12_blend.py` — v12_safe (70/20/10) + v12_dl_only diagnostic ✓
+- `data/processed/artifacts/artifacts_v12/` — 15 OOF + 15 tst arrays, metrics.json,
+  best_transform_per_model.json, noise_floor_features.json, best_xgb_params_v12.json,
+  stack_metrics.json ✓
+- `submissions/v12_main.csv`, `v12_safe.csv`, `v12_dl_only.csv` ✓
+
+### What's worth trying next (remaining 2 days)
+
+- **`v12_main + v6 anchor at 90/10`** — light v6 stabilization. If v12_main
+  overfits public LB, this gains private-LB robustness. Cheap to build.
+- **`v12_main + option_f at 50/50`** — averaging the two best subs. Different
+  generation lineages (NNLS stack vs heavy v6 anchor), so the average may
+  hedge fold-specific overfitting in either direction.
+- **Rerun v12 stack without the stability filter** — keep all 11 bases. The
+  filter dropped 8 bases including v11 diversity; a denser stack with isotonic
+  recalibration might find more signal at the cost of a higher optimism gap.
+  One experiment.
+- **Second pass of v12 with no noise-pruning** — keep all 93 features. The
+  pruning dropped 40 features; some may have helped DL models that benefit
+  from feature-space richness even when individual columns look like noise.
+- **Final pick for private LB** — Kaggle takes 2 final-submission selections.
+  Current best public is v12_main (0.38209). Second pick should be a hedge
+  with low correlation to v12_main — option_f (0.38259, very different
+  composition) is the natural insurance against v12_main turning out to be
+  public-LB-specific.

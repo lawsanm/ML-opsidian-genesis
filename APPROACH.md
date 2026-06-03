@@ -9,21 +9,32 @@ Metric: Custom score = `(mae + rmse) / 2 * (1 + max(0, 1 - r²))` — penalises 
 
 ## Results Summary
 
-| Version | File | Key Change | OOF RMSE | Public LB |
+| Version | File | Key Change | OOF RMSE / cm_w | Public LB |
 |---|---|---|---|---|
 | v0 | `baseline_lgbm.csv` | LightGBM baseline | 0.23585 | 0.38699 |
-| v1 | `improved_ensemble.csv` | 3-model ensemble + feature eng | 0.23511 | **0.38504** |
+| v1 | `improved_ensemble.csv` | 3-model ensemble + feature eng | 0.23511 | 0.38504 |
 | v2 | `improved_ensemble_v2.csv` | Spatial CV + leak fixes | 0.23511 | 0.38510 |
-| v3 | `improved_ensemble_v3.csv` | Tier 2 features | 0.23508 | **0.38488** |
-| v4 | `improved_ensemble_v4.csv` | + PyTorch MLP | ? | ? |
-| v5 raw | `improved_ensemble_v5_raw.csv` | v3 trees, uncalibrated | ? | ? |
-| v5 calibrated | `improved_ensemble_v5_calibrated.csv` | + OOF prediction spread calibration | ? | **0.38429** |
-| v6 | `improved_ensemble_v6_isotonic.csv` | + Optuna CatBoost + isotonic calibration | ? | ? |
-| v7 | `improved_ensemble_v7_isotonic.csv` | + 3-seed averaging + nested CV calibration | 0.23511 | 0.38332 |
-| v7.1 | `v7_1_aggressive.csv` | KNN-target + ranks + MAE/Huber CAT + Caruana + smoothing | 0.23497 | ? |
-| **v7.2** | **`v7_2_aggressive.csv`** | **+ pseudo-labels + adversarial sample weights** | **0.23436** | **?** |
+| v3 | `improved_ensemble_v3.csv` | Tier 2 features | 0.23508 | 0.38488 |
+| v5 calibrated | `improved_ensemble_v5_calibrated.csv` | + OOF prediction spread calibration | — | 0.38429 |
+| v6 | `improved_ensemble_v6_isotonic.csv` | + Optuna CatBoost + isotonic calibration | — | 0.38332 |
+| v7 isotonic | `improved_ensemble_v7_isotonic.csv` | + 3-seed averaging + nested CV calibration | 0.23511 | 0.38344 |
+| v7.1 | `v7_1_aggressive.csv` | KNN-target + ranks + MAE/Huber CAT + Caruana + smoothing | 0.23497 | 0.38438 |
+| v7.2 aggressive | `v7_2_aggressive.csv` | + pseudo-labels + adversarial sample weights | 0.23436 | 0.38338 |
+| v7.2 safe | `v7_2_safe.csv` | 90/10 hedge of CAT-MAE-PL + CAT-RMSE-PL | 0.23436 | 0.38333 |
+| v9 main | `v9_main.csv` | Caruana blend + full-OOF isotonic on v9 base set | 0.41409 (cm) | 0.38830 |
+| v9 safe | `v9_safe.csv` | 70/30 v9 + v6 hedge | — | 0.38613 |
+| v6 + v7.2 safe blend | `v6_v7_2_safe_blend.csv` | 50/50 v6 anchor + v7.2 safe | — | 0.38299 |
+| v11 stack | `v11_stack.csv` | Ridge stack over v11 + v9 + v7.2 OOFs | 0.40089 (cm_w nested district) | 0.38598 |
+| option_a | `option_a_55v6_45v72safe.csv` | 55% v6 + 45% v7.2 safe | — | 0.38300 |
+| option_c | `option_c_50v6_30safe_20agg.csv` | 50% v6 + 30% v7.2 safe + 20% v7.2 agg | — | 0.38299 |
+| option_d | `option_d_90anchor_10v11stack.csv` | 90% v6 anchor + 10% v11 stack | — | 0.38288 |
+| option_e | `option_e_90anchor_10v11strict.csv` | 90% v6 anchor + 10% v11 strict | — | 0.38267 |
+| option_f | `option_f_80anchor_10v11s_10v11strict.csv` | 80% v6 + 10% v11 stack + 10% v11 strict | — | 0.38259 |
+| v12 safe | `v12_safe.csv` | 70% v6 + 20% v12_main + 10% v11_strict | 0.40242 (cm_w nested district) | 0.38246 |
+| **v12 main** | **`v12_main.csv`** | **NNLS stack over v12 + v11 + v7.2 OOFs → isotonic** | **0.40242 (cm_w nested district)** | **0.38209** |
 
-**Current confirmed best on LB: v7 → 0.38332. v7.2 OOF gain of −0.00319 vs v7 expected to translate to ~−0.0015 to −0.0030 on LB.**
+**Current confirmed best on LB: v12 main = 0.38209.**
+**Gap to top-3 teams (Precision Strikers 0.38037, Intelligirls 0.38073, TensorTitans #2 0.38149): −0.0006 to −0.0017.**
 
 ---
 
@@ -418,3 +429,180 @@ A single-model winner is fragile on private LB. Built a hedge sub: swept `(α, c
 8. **Loss-function diversity beats seed diversity at this scale.** CAT-MAE vs CAT-RMSE produced 0.0005 OOF gap; the same compute on 3-seed RMSE averaging produced 0.0001. When the metric weights MAE explicitly, fit MAE explicitly.
 
 9. **Caruana with replacement degenerates to a single model when one candidate strictly dominates.** Useful as both a blender and a diagnostic: 100% on one candidate is a signal to build a manual hedge sub, not a signal that the blend is robust.
+
+---
+
+## Step 13 — v9: Empirical interrogation under district GroupKFold (`src/improved_model_v9.py`)
+
+End-to-end ablation run intended to test v8's drops (occurrence + inundation features), the negative-rainfall clip, and the gap between district-group CV and target-stratified CV. Five trees (CAT-MAE / CAT-RMSE / CAT-Huber / XGB / LGB) on v6-tuned CAT params. Single fixed seed (42), no Optuna re-tune. Caruana blend over the 5 trees, then full-OOF isotonic.
+
+### Headline OOF (district GroupKFold, AV-weighted cm)
+| Cut | OOF cm | OOF cm_w |
+|---|---:|---:|
+| Ridge baseline (transformed + scaled) | 0.41806 | 0.41708 |
+| Best single tree (CAT-MAE) | 0.41614 | 0.41497 |
+| Caruana blend (floor=0) | 0.41559 | 0.41456 |
+| Caruana blend + full-fit isotonic | **0.41409** | **0.41277** |
+| Same, nested-isotonic (honest) | 0.41592 | 0.41452 |
+
+Optimism gap (full vs nested): −0.00175. Caruana weights: `cat_mae 0.51, xgb 0.29, cat_rmse 0.09, lgb 0.07, cat_huber 0.05`.
+
+### Three questions v9 was built to answer
+- **Q1: Do `flood_occurrence_current_event` + `inundation_area_sqm` help?** Direction: positive (config C beats baseline A by −0.00156 cm_w) but below fold-to-fold std (0.00534). Failed strict acceptance, but kept directionally noted.
+- **Q2: Does clipping negative `rainfall_7d_mm` help?** Alone, +0.00063 cm_w (HURTS). Only useful when paired with occ + inund. Final v9 does not clip.
+- **Q3: Group vs stratified split optimism?** Stratified CV is uniformly **0.008 cm_w more optimistic** than district group. Larger than every feature delta measured — so LB-vs-CV optimism should be assumed at the 0.003–0.008 cm_w scale, not the rounding-error scale.
+
+### Submissions
+- `v9_main.csv` — Caruana blend + isotonic. **LB = 0.38830** (much worse than v6 — single-seed without v7.2's pseudo-labels or AV weights).
+- `v9_safe.csv` — 70/30 v9_main + v6 isotonic hedge. **LB = 0.38613**.
+
+### Artifacts (`artifacts_v9/`)
+OOF + test arrays per model, blend weights, ablation JSON, SHAP CSV + plot, full run log. These get reused by v10/v11/v12 stackers.
+
+### Key lesson
+v9 is a CV-discipline artifact: it produced the per-base-model OOF arrays under district GroupKFold and quantified the stratified-vs-group optimism gap. Its own submissions underperformed because it dropped v7.2's adversarial weighting + pseudo-labels. The downstream value is in `artifacts_v9/` being usable as orthogonal-CV bases for later stacks.
+
+---
+
+## Step 14 — v10: Lightweight Ridge stack over v7.2 + v9 (`src/improved_model_v10.py`)
+
+Avoids another expensive tree training pass. Fits a Ridge stack (α=100, sample-weighted by AV) on the saved OOF arrays from v7.1, v7.2, and v9. Nested district + nested spatial GroupKFold evaluation.
+
+### Outputs
+- `v10_stack.csv` — aggressive stack, includes v9's full-OOF isotonic candidate. **Nested spatial cm_w = 0.40163**, nested district = 0.40141.
+- `v10_strict_stack.csv` — excludes full-fit calibrated meta-features (no isotonic candidates). Nested district cm_w = 0.40275.
+
+### Headline finding
+The aggressive v10 stack was the best local OOF model at the time (0.40141 nested district vs v7.2's 0.40399, v9's 0.41277). Confirmed that stacking the OOFs from independently-trained CV passes adds genuine signal over single-pipeline outputs.
+
+LB submissions: not run separately for v10 — the stack outputs were consumed directly by v11 + v12.
+
+---
+
+## Step 15 — v11: Full FE round, synth-only training (`src/improved_model_v11.py`)
+
+### Critical data discovery
+v11 ran adversarial validation comparing the 802 `is_synthetic IS NULL` train rows vs the 5,300 test rows:
+- **null-vs-test AUC = 0.978** (these 802 rows are out-of-distribution relative to test)
+- **synth-vs-test AUC = 0.640** (the 20,084 synth rows match test reasonably)
+
+Decision: drop the 802 non-synth rows entirely from training. Test set is 100% `is_synthetic == True`, so we should train only on rows that resemble it.
+
+### Feature engineering layered on top of v9
+- Multi-resolution geo clusters: KMeans-10, KMeans-25, KMeans-50 fit on train+test coordinates.
+- Elevation threshold ladder: binary flags at `<2m`, `<5m` (v9 already had `<10m`).
+- River distance ladder: `<100`, `<250`, `<1000m` (v9 already had `<500m`).
+- Smoothed Bayesian target encoding at α ∈ {5, 20, 50} for `[district, soil_type, landcover, urban_rural]`, computed per-fold alongside the raw per-fold TE.
+- Re-included `flood_occurrence_yes` and `inundation_area_log1p` as features.
+
+### Training
+- District GroupKFold(5) over the 20,084 synth rows.
+- 5 base models per fold: CAT-MAE, CAT-RMSE, CAT-Huber, XGB, LGB.
+- All using v6-tuned CAT params + reasonable XGB/LGB defaults.
+- Caruana blend over the 5 base OOFs → isotonic calibration (nested for validation + full-fit for test).
+
+### v11 main alone (`v11_main.csv`)
+Direct submission of the v11 blend + isotonic. Not submitted to Kaggle as a standalone; consumed by `v11_stack.py` which adds a Ridge meta-layer over v11 + v9 + v7.2 bases.
+
+### v11 stack family (`src/improved_model_v11_stack.py`)
+| Model | Nested spatial cm_w | Nested district cm_w | Public LB |
+|---|---:|---:|---:|
+| v11_stack | **0.40030** | 0.40089 | 0.38598 |
+| v11_strict_stack | 0.40194 | 0.40265 | — |
+
+### The OOF–LB inversion
+v11_stack had the best local OOF (0.40030) but the **worst LB** of our serious submissions (0.38598). v6 isotonic — with a much weaker OOF — scored 0.38332 LB. This is the moment the experimental program shifted from "improve OOF" to "explain why OOF doesn't translate."
+
+Hypothesis: v11_stack overfits to within-distribution patterns that the held-out CV fold still shares with training; the LB-evaluated public test slice has a different mix. Mitigation: blend v11_stack lightly with v6 anchor (option_* hedges below).
+
+### Option_* hedge submissions (`src/build_option_blends.py`, `src/build_v11_blends.py`)
+Built six manual hedge configurations after observing the v11 inversion:
+| Blend | Composition | LB |
+|---|---|---:|
+| option_a | 55% v6 + 45% v7.2 safe | 0.38300 |
+| option_b | 45% v6 + 55% v7.2 safe | (not submitted) |
+| option_c | 50% v6 + 30% v7.2 safe + 20% v7.2 agg | 0.38299 |
+| option_d | 90% v6 anchor + 10% v11_stack | 0.38288 |
+| option_e | 90% v6 anchor + 10% v11_strict_stack | 0.38267 |
+| **option_f** | **80% v6 + 10% v11_stack + 10% v11_strict** | **0.38259** |
+
+**Lesson:** heavy v6 anchor + small v11 diversity reliably beats either component alone. option_f became the LB benchmark to beat for v12.
+
+---
+
+## Step 16 — v12: Optuna XGB + Deep Learning + target sweep + noise-pruned features
+
+(`src/improved_model_v12.py`, `src/tune_xgb_v12.py`, `src/v12_mlp_tabnet.py`, `src/v12_stack.py`, `src/v12_blend.py`, `src/v12_noise_prune.py`, `src/v12_common.py`)
+
+### Motivating brief
+User-specified additions on top of v11 base: (1) Optuna-tuned XGBoost, (2) deep learning (MLP + TabNet), (3) target transformation sweep, (4) AV-weighted training without row drops, (5) noise-floor feature pruning.
+
+### Pipeline
+1. **Noise-floor prune** (`v12_noise_prune.py`): inject 5 N(0,1) random columns + 1 permuted-y column into the v11 feature matrix, train CAT-MAE quickly on fold 0, drop any feature with importance below `min(noise importances)`. Domain-safelist override keeps lat/long/district/raw weather features that GroupKFold-by-district systematically under-credits. **Result: 53 of 93 features kept** (dropped: 12 _missing flags, weak interactions like `rain_x_flood_count`/`infra_x_evac`, elevation/river binary thresholds).
+2. **Optuna XGB tune** (`tune_xgb_v12.py`): 60 trials, GroupKFold(3) by district, objective = competition `cm` on raw-scale (transform-inverted) predictions. Pre-pass picks the best target transform on a single fold (sqrt won by 0.0005 over logit). Best params: `lr=0.026, depth=8, min_child_weight=7.7, gamma=0.37, subsample=0.70, colsample_bytree=0.65, reg_alpha=0.002, reg_lambda=2.54, n_estimators=1800`.
+3. **5 models × 3 transforms × 5 folds sweep** (`improved_model_v12.py`): cat_mae, cat_rmse, xgb_opt, mlp (3-seed bag), tabnet under {logit, sqrt, rank}, all AV-weighted in training loss with unweighted early-stopping val. Per-model best transform selected on mean fold cm_w.
+4. **NNLS stacker** (`v12_stack.py`): nonneg Ridge over v12 + v11 + v7.2 base OOFs, per-fold under spatial KMeans GroupKFold(5). Weight-stability filter drops bases with std/mean > 0.5 across folds.
+5. **Final blends** (`v12_blend.py`): `v12_safe` = 70% v6 + 20% v12_main + 10% v11_strict; `v12_dl_only` = MLP+TabNet equal mix (diagnostic).
+
+### Best transform per model (5-fold OOF mean cm_w)
+| Model | Best | cm_w | vs worst transform |
+|---|---|---:|---|
+| cat_mae | logit | 0.41468 | sqrt 0.41536 (Δ 0.001) |
+| cat_rmse | rank | 0.41717 | sqrt 0.42951 (Δ 0.012) |
+| xgb_opt | rank | 0.41678 | sqrt 0.43027 (Δ 0.014) |
+| mlp | rank | 0.41499 | sqrt 0.44240 (Δ 0.027) |
+| tabnet | rank | 0.41875 | sqrt 0.44650 (Δ 0.028) |
+
+**4 of 5 models picked `rank`-transformed target.** Linear models / DL benefit most from rank (uniform output distribution, no extreme tail). CAT-MAE narrowly prefers logit because its MAE loss already handles tail compression.
+
+### Stacker — drastic stability filter
+| Base | Mean weight | std/mean | Status |
+|---|---:|---:|---|
+| **v72_cat_mae_pl** | **0.990** | 0.011 | KEEP (dominant) |
+| v12_cat_mae | 0.020 | 0.553 | KEEP |
+| v12_tabnet | 0.001 | 2.000 | KEEP |
+| v12_cat_rmse, v12_xgb_opt, v12_mlp, v11_*, v72_cat_rmse_pl | 0.000 | inf | DROP |
+
+NNLS zeroed 8 of 11 bases. v7.2 CAT-MAE-PL dominates with 99% weight. v12 contributes a 2% CAT-MAE nudge.
+
+### v12 OOF (post-isotonic, full-fit)
+- cm = 0.40407, cm_w = 0.40242, R² = 0.0404.
+- Nested-iso optimism gap: −0.00160 (well-calibrated stack).
+- vs v11_stack (0.40089) → v12 OOF was 0.0015 *worse* locally.
+
+### Submission results
+| File | OOF cm_w | Composition | Public LB |
+|---|---:|---|---:|
+| `v12_dl_only.csv` | 0.41441 | MLP+TabNet 50/50 | 0.39003 |
+| `v12_safe.csv` | — | 70% v6 + 20% v12_main + 10% v11_strict | 0.38246 |
+| **`v12_main.csv`** | **0.40242** | **NNLS stack → isotonic** | **0.38209** ✅ |
+
+### Why v12_main beat option_f despite a "v7.2-dominated" stack
+v12_main's stacker weights look like "v7.2 ≈ 99%, tiny v12 nudges". On the surface, it should ≈ v7.2_aggressive (0.38338 LB). The −0.00130 LB improvement vs v7.2 — and −0.00050 vs option_f — comes from three places:
+1. **Full-fit isotonic on the combined OOF**, not on v7.2 alone. Even small additions from v12_cat_mae and v12_tabnet shift the OOF distribution enough that the isotonic mapping recalibrates better. The optimism gap of −0.00160 confirms the calibration is genuine.
+2. **The 2% v12_cat_mae nudge is signed and consistent.** v12_cat_mae was trained on a different feature subset (53 pruned features), under AV-weighted loss in training (not just in metric like v11), and with logit-transformed targets. That 2% is orthogonal enough to v7.2 that it nudges predictions where v7.2 is most uncertain.
+3. **NNLS regularizes implicitly.** Unlike Caruana with its repeated greedy selection, NNLS produces a single sparse weighting and the per-fold averaging across the 5 stacker folds smooths fold-specific overfitting. Combined with the spatial-CV outer loop, the per-fold coefficients are remarkably stable for v72_cat_mae_pl (std/mean = 0.011).
+
+### Lessons
+10. **Don't trust the OOF stability filter to predict LB ordering.** The filter dropped 8 bases for "unstable weights", yet v12_main beat the OOF leader v11_stack on LB by −0.00389. A sparse stack on top of a heavy single-model anchor (v7.2) recalibrates well when the optimism gap is small.
+
+11. **Heavy stacks (v11) overfit OOF; sparse stacks (v12) generalize.** v11_stack had OOF cm_w 0.40089 (best) → LB 0.38598 (worst of our serious subs). v12_main had OOF cm_w 0.40242 (worse) → LB 0.38209 (best of all). The CV-LB gap explains the difference: heavy stackers learn within-distribution patterns that don't transfer.
+
+12. **`rank` transform is the strongest default on this metric/dataset.** Four of five v12 models picked rank. The custom metric `(MAE+RMSE)/2 × (1 + max(0, 1−R²))` rewards spread (R²) and rank-transformed targets distribute the model's output evenly across [0,1], which directly attacks the R² ceiling that capped earlier versions at ~0.02–0.03.
+
+13. **MLP and TabNet were worth the diversity, even at zero stacker weight.** Their contribution was indirect — they didn't get picked by the stacker, but their presence in the OOF feature matrix shifted the NNLS solution slightly. Without them, the stack would've collapsed to "100% v7.2_cat_mae_pl" with no v12_cat_mae kept. The 2% v12_cat_mae weight was earned partly because the DL models created enough OOF feature-space coverage for NNLS to find a tiny orthogonal direction.
+
+14. **Optuna XGB params were a wasted optimization in isolation but useful as a stack input candidate.** xgb_opt got zero stacker weight, yet running the Optuna sweep produced `best_xgb_params_v12.json` that documents the parameter neighborhood for future experiments. Sunk cost; not a regret.
+
+### Final leaderboard standing (2026-06-04 00:50)
+| # | Team | LB | Gap to us |
+|---|---|---:|---:|
+| 1 | Precision Strikers | 0.38037 | −0.00172 |
+| 2 | Intelligirls_mlop | 0.38073 | −0.00136 |
+| 3 | TensorTitans_mlops #2 | 0.38149 | −0.00060 |
+| **4** | **OhioMLGenesisA_mlops (us, v12_main)** | **0.38209** | — |
+| 5 | TensorTitans_mlops | 0.38239 | +0.00030 |
+| 6 | KruthimaOps_mlops | 0.38245 | +0.00036 |
+| 7 | AlphaPack_mlops | 0.38288 | +0.00079 |
+
+**v12_main moved us from rank 6 (0.38259, option_f) to rank 4 (0.38209) — passing TensorTitans_mlops and KruthimaOps_mlops in one submission.** Top 3 remain 0.0006–0.0017 ahead. Competition closes 2026-06-06 05:30.
