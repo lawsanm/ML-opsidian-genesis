@@ -213,6 +213,36 @@ X_test[col] = X_test[col].astype(str).apply(
 
 ---
 
+## v10 - Regularized OOF Stack over v7.2 + v9 (2026-06-02)
+
+`src/improved_model_v10.py` adds a lightweight second-level model using the
+saved OOF/test arrays from v7.1, v7.2, and v9. It avoids another expensive tree
+training pass and instead fits a Ridge stack on OOF predictions.
+
+Outputs:
+- `submissions/v10_stack.csv` - aggressive stack, includes v9's full-OOF
+  isotonic signal.
+- `submissions/v10_strict_stack.csv` - lower-risk stack, excludes full-fit
+  calibrated candidates.
+- `models/v10_stack_bundle.joblib`
+- `models/v10_strict_stack_bundle.joblib`
+- `data/processed/artifacts/artifacts_v10/metrics.json`
+
+Validation summary:
+
+| Model | Split | cm | cm_w | RMSE | R2 |
+|---|---|---:|---:|---:|---:|
+| v9 final | full-OOF diagnostic | 0.41409 | 0.41277 | 0.23656 | 0.01839 |
+| v7.2 CAT-MAE-PL | base OOF | 0.40536 | 0.40399 | 0.23436 | 0.03654 |
+| v10 strict stack | nested spatial | 0.40475 | 0.40292 | 0.23418 | 0.03805 |
+| v10 stack | nested spatial | **0.40354** | **0.40163** | **0.23383** | **0.04095** |
+| v10 stack | nested district | **0.40329** | **0.40141** | **0.23375** | **0.04156** |
+
+The aggressive v10 stack is the best local model so far. The strict stack is
+kept as a hedge because it excludes full-fit calibrated meta-features.
+
+---
+
 ## v9 — Empirical interrogation of v8's drops + Ridge baseline (2026-06-02)
 
 `src/improved_model_v9.py`. Single fixed seed (42), runnable end-to-end in

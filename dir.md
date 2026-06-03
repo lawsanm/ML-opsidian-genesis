@@ -4,7 +4,7 @@
 **Metric:** `score = (MAE + RMSE)/2 × (1 + max(0, 1 − R²))`
 **Public LB rows:** ≈ 1,060 (20% of 5,300)
 **Date of audit:** 2026-06-01
-**Current confirmed best LB:** `improved_ensemble_v6_isotonic.csv` → **0.38332** (rank 4)
+**Current confirmed best LB:** `v6_v7_2_safe_blend.csv` → **0.38299**
 **Top 5 LB now:** 0.38167 / 0.38194 / 0.38331 / **0.38332 (us)** / 0.38341
 
 ---
@@ -675,6 +675,7 @@ Pulled from `kaggle competitions submissions` on 2026-06-01:
 
 | Date | File | LB |
 |---|---|---|
+| 2026-06-02 | v6_v7_2_safe_blend.csv | **0.38299** |
 | 2026-06-01 04:08 | v7_2_safe.csv | 0.38333 |
 | 2026-06-01 04:08 | v7_1_aggressive.csv | 0.38438 |
 | 2026-06-01 04:06 | v7_2_aggressive.csv | 0.38338 |
