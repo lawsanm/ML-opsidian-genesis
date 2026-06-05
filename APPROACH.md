@@ -31,10 +31,26 @@ Metric: Custom score = `(mae + rmse) / 2 * (1 + max(0, 1 - r²))` — penalises 
 | option_e | `option_e_90anchor_10v11strict.csv` | 90% v6 anchor + 10% v11 strict | — | 0.38267 |
 | option_f | `option_f_80anchor_10v11s_10v11strict.csv` | 80% v6 + 10% v11 stack + 10% v11 strict | — | 0.38259 |
 | v12 safe | `v12_safe.csv` | 70% v6 + 20% v12_main + 10% v11_strict | 0.40242 (cm_w nested district) | 0.38246 |
-| **v12 main** | **`v12_main.csv`** | **NNLS stack over v12 + v11 + v7.2 OOFs → isotonic** | **0.40242 (cm_w nested district)** | **0.38209** |
+| v12 main | `v12_main.csv` | NNLS stack over v12 + v11 + v7.2 OOFs → isotonic | 0.40242 (cm_w nested district) | 0.38209 |
+| v13a | `v13a_v12_v6_90_10.csv` | 90% v12_main + 10% v6 anchor (free hedge) | — | 0.38209 |
+| v13b | `v13b_v12_optf_50_50.csv` | 50/50 v12_main + option_f | — | 0.38222 |
+| v13c | `v13c_3way_lineage.csv` | (v12_main + v7_2_safe + v6_iso) / 3 | — | 0.38253 |
+| v14 calibration sweeps | `v14_qmap.csv` / `v14_2param.csv` | qmap full / 2-param spread | 0.40236 (2-param) | (not submitted; OOF below noise) |
+| v14 stack v9 | `v14_stack_v9.csv` | v12 NNLS + v9 OOF bases (incl. ridge) | 0.40247 (Δ +0.00005) | — |
+| v14 PL main | `v14_pl_main.csv` | v7.2 pipeline with PL source = v12_main | 0.40515 (Δ vs v7.2 +0.00008) | — |
+| v14 PL stack | `v14_pl_stack.csv` | v12 NNLS + v14 PL bases | 0.40210 (Δ −0.00032) | 0.38191 |
+| v14 blend pl+v6 | `v14_blend_plstack_v6.csv` | 90% v14_pl_stack + 10% v6 | — | 0.38192 |
+| v14 blend pl+v12 | `v14_blend_plstack_v12.csv` | 50/50 v14_pl_stack + v12_main | — | 0.38189 |
+| v15 PL main | `v15_pl_main.csv` | PL source = v14_blend_plstack_v12 (iter 2) | 0.40529 | — |
+| **v15 PL stack** | **`v15_pl_stack.csv`** | **v12 NNLS + v14+v15 PL bases** | **0.40193 (Δ −0.00049)** | **0.38139** |
+| v15 blend pl+v6 | `v15_blend_plstack_v6.csv` | 90% v15_pl_stack + 10% v6 | — | 0.38145 |
+| v15 blend v14+v15 | `v15_blend_v14stack_v15stack.csv` | 50/50 v14_pl_stack + v15_pl_stack | — | 0.38153 |
+| v15 blend pl+v12 | `v15_blend_plstack_v12.csv` | 50/50 v15_pl_stack + v12_main | — | 0.38160 |
+| v16 PL main | `v16_pl_main.csv` | PL source = v15_pl_stack (iter 3) | 0.40527 | — |
+| v16 PL stack | `v16_pl_stack.csv` | v12 NNLS + v14+v15+v16 PL bases | 0.40170 (Δ −0.00072) | 0.38164 (CV-LB inversion) |
 
-**Current confirmed best on LB: v12 main = 0.38209.**
-**Gap to top-3 teams (Precision Strikers 0.38037, Intelligirls 0.38073, TensorTitans #2 0.38149): −0.0006 to −0.0017.**
+**Current confirmed best on LB: v15_pl_stack = 0.38139 (rank 3 publicly, passed TensorTitans #2 at 0.38149).**
+**Gap to top-2: Intelligirls 0.38073 (−0.00066), Precision Strikers 0.38037 (−0.00102).**
 
 ---
 
@@ -606,3 +622,121 @@ v12_main's stacker weights look like "v7.2 ≈ 99%, tiny v12 nudges". On the sur
 | 7 | AlphaPack_mlops | 0.38288 | +0.00079 |
 
 **v12_main moved us from rank 6 (0.38259, option_f) to rank 4 (0.38209) — passing TensorTitans_mlops and KruthimaOps_mlops in one submission.** Top 3 remain 0.0006–0.0017 ahead. Competition closes 2026-06-06 05:30.
+
+---
+
+## Step 17 — Iterative PL self-distillation + multi-iteration NNLS stack (2026-06-05)
+
+After v12_main hit 0.38209 (rank 4), explored two parallel paths to close the gap to top-3.
+
+### Phase 1: post-hoc calibration sweeps (dead end)
+
+`src/v14_calibration_exp.py`, `src/v14_spread_sweep.py`.
+
+Tested whether the v12 stack OOF can be improved by replacing isotonic with: (a) full quantile mapping (rank → train target CDF), (b) 2-param spread+bias, (c) soft qmap blend with isotonic, (d) post-iso power transform, (e) pre-iso spread.
+
+Results:
+- Full quantile mapping: cm_w 0.71 (R² → −0.6). Tree rank ordering is too noisy for full distribution matching; forcing target std (0.24) onto predictions (0.05) destroys rank accuracy.
+- Best 2-param: factor=1.052, bias=−0.001 → cm_w 0.40236 (Δ −0.00006 vs 0.40242 baseline).
+- Soft qmap blend at α=0.02 → cm_w 0.40237 (Δ −0.00005).
+- β/γ/k sweeps: did not beat baseline.
+
+**Lesson 15: v12 calibration ceiling is real.** The isotonic calibration in v12_main is already near-optimal. Post-hoc spread tweaks deliver micro-improvements (well below the optimism gap of −0.00160). The improvement axis must go through the base models, not calibration.
+
+### Phase 1.5: v9 OOF bases added to NNLS stack (marginal)
+
+`src/v14_stack_with_v9.py`. v12_stack had never seen v9's OOFs — particularly `v9_ridge` (linear model, completely different class from any other base) and `v9_cat_huber` (different loss). Added all 8 v9 OOF bases (masked to synth).
+
+NNLS picked: v72_cat_mae_pl 97.8%, v9_final 2.8%, v12_cat_mae 0.4%. v9_ridge: **zero weight** — linear residuals fully absorbed by trees.
+
+OOF cm_w = 0.40247 (Δ vs v12_main = +0.00005, worse). Submission written but not promising.
+
+**Lesson 16: Linear models add no signal when trees + DL are already in the stack.** A linear baseline OOF gets zeroed by NNLS even when its solo performance is reasonable (v9_ridge solo cm_w = 0.41708). The orthogonal signal we needed had to come from a different kind of base — pseudo-labeled CAT — not from a different model class.
+
+### Phase 2: iterative PL refresh (the breakthrough)
+
+`src/v14_pl_refresh.py`, `src/v15_pl_iter2.py`, `src/v16_pl_iter3.py`.
+
+**Insight:** v7.2's PL bases dominate v12's NNLS stack at 99% weight. The PL approach was the highest-leverage contributor. v7.2 used `v7_1_aggressive.csv` (LB 0.38438) as the soft-label source. If we re-run the same pipeline with a *better* soft-label source, the new PL OOFs should be more accurate and may dethrone v7.2 in the stack.
+
+#### Iteration 1: PL source = v12_main (LB 0.38209)
+- Solo OOF: 0.40515 (vs v7.2's 0.40507 — marginally worse on training OOF)
+- But in NNLS stack: v14_cat_mae_pl got **71% weight**, v7.2_cat_mae_pl dropped to 22%
+- Stack OOF cm_w = 0.40210 (Δ −0.00032 vs v12_main 0.40242)
+- LB: **0.38191** (Δ −0.00018 vs v12_main 0.38209)
+- Real but small improvement.
+
+#### Iteration 2: PL source = v14_blend_plstack_v12 (LB 0.38189)
+- Solo OOF: 0.40529 (still ~same)
+- In NNLS stack: v14_cat_mae_pl 50.9%, **v15_cat_mae_pl 40.1%**, v7.2_cat_mae_pl 0.5%
+- Stack OOF cm_w = 0.40193 (Δ −0.00049 vs v12_main)
+- LB: **0.38139** (Δ −0.00052 vs v14_pl_stack 0.38191)
+- **Bigger LB improvement than OOF predicted** (gap widened from 0.02019 → 0.02054).
+- This jumped us from rank 4 to **rank 3** publicly (overtook TensorTitans #2 at 0.38149).
+
+#### Iteration 3: PL source = v15_pl_stack (LB 0.38139)
+- Solo OOF: 0.40527 (similar)
+- In NNLS stack: v14_cat_mae_pl 38.2%, v15_cat_mae_pl 24.9%, **v16_cat_mae_pl 28.9%**, v72_cat_mae_pl **0% (completely superseded)**
+- Stack OOF cm_w = 0.40170 (Δ −0.00072 vs v12_main, best OOF of any sub)
+- LB: **0.38164** (Δ +0.00025 vs v15_pl_stack — *worse*)
+- Classic CV-LB inversion: OOF→LB gap shrank from 0.02054 → 0.02006. The 3rd PL iteration overfit OOF without improving LB.
+
+### Blend variants (LB-validated; mostly worse than pure pl_stack)
+
+After v14_pl_stack, tested the "free hedge" tricks that worked at v12 stage:
+
+| Sub | Public LB | Cost vs pure v15_pl_stack |
+|---|---:|---:|
+| **v15_pl_stack** (pure) | **0.38139** | — |
+| v15_blend_plstack_v6 (90/10 + v6) | 0.38145 | +0.00006 |
+| v15_blend_v14stack_v15stack (50/50) | 0.38153 | +0.00014 |
+| v15_blend_plstack_v12 (50/50 + v12) | 0.38160 | +0.00021 |
+| v16_pl_stack | 0.38164 | +0.00025 |
+
+The 10% v6 anchor that was free at v12 stage (v13a: 0.38209 = v12_main) now costs 0.00006 at v15 stage. The v15 stack has absorbed enough of the orthogonal signal that any dilution hurts public LB.
+
+### NNLS stack pick evolution (CAT-MAE-PL weights only)
+
+| Stack | v72 PL | v14 PL | v15 PL | v16 PL | Tabnet | v9_final | Other |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| v12_main | 99.0% | — | — | — | — | — | 1.0% |
+| v14_pl_stack | 22.0% | 70.9% | — | — | 3.3% | — | 3.8% |
+| v15_pl_stack | 0.5% | 50.9% | 40.1% | — | 5.6% | 3.2% | — |
+| v16_pl_stack | 0.0% | 38.2% | 24.9% | 28.9% | 6.0% | 2.3% | — |
+
+Each new PL iteration steals weight from the older PL bases, indicating genuine orthogonality. By v16, the original v7.2 PL is fully superseded. But the LB improvement saturates between v15 and v16.
+
+### Lessons
+
+15. **Calibration tops out at v12 isotonic.** All post-hoc tweaks (qmap, 2-param spread, power transform, pre-iso spread) deliver Δ ≤ 0.00006 OOF — below the optimism gap. To move LB further, must improve base models.
+
+16. **Linear models contribute nothing when CAT + DL are already in the stack.** v9_ridge got zero NNLS weight despite reasonable solo performance. Orthogonal-by-model-class is the wrong axis; orthogonal-by-training-signal (PL source) was the right axis.
+
+17. **Iterative PL is the highest-leverage post-v12 lever.** Each iteration trains the same architecture against a *different* soft-label distribution, producing OOFs that NNLS finds genuinely orthogonal. v14 + v15 + v16 PL all earn meaningful weight when offered together.
+
+18. **PL OOF solo quality plateaus, but stack value compounds — until it doesn't.** Solo OOFs of v14/v15/v16 PL all sit at 0.40515 ± 0.00014, but each one shifts the stack OOF by another −0.0002 to −0.0003. The shift is real and compounds through iteration 2, then breaks at iteration 3 (LB-worse despite OOF-better).
+
+19. **CV-LB inversion at iteration 3 looks identical to v11_stack's pattern.** Bigger stacks fit OOF better but stop helping LB when the stack starts encoding fold-specific noise. The OOF→LB gap shrinks visibly: 0.02054 (v15) → 0.02006 (v16). A shrinking gap is the canonical signal that the model overfit OOF.
+
+20. **"Free hedge" with 10% v6 anchor was free at v12 stage, costs ~0.00006 at v15 stage.** The amount of orthogonal v6 signal recoverable depends on how much the main pick already absorbed. v12_main left v6 signal on the table (v6 was a "different lineage"); v15_pl_stack absorbed enough that v6 dilution now hurts.
+
+### Submission counts (2026-06-05 within 1 hour)
+
+- v14_pl_stack → 0.38191
+- v14_blend_plstack_v6 → 0.38192
+- v14_blend_plstack_v12 → 0.38189
+- v15_pl_stack → **0.38139** (best)
+- v15_blend_plstack_v12 → 0.38160
+- v15_blend_v14stack_v15stack → 0.38153
+- v15_blend_plstack_v6 → 0.38145
+- v16_pl_stack → 0.38164
+
+### Pick A / Pick B for private LB
+
+- **Pick A: `v15_pl_stack.csv` (0.38139)** — best public, highest expected private. Locked.
+- **Pick B (candidates, in increasing diversification):**
+  - `v15_blend_plstack_v6.csv` (0.38145) — 10% v6 anchor on v15 (small hedge)
+  - `v16_pl_stack.csv` (0.38164) — different stack composition, same lineage family
+  - `option_f.csv` (0.38259) — 80% v6 + 20% v11 stacks, **zero PL-CAT content** (max insurance if PL lineage tanks on private)
+
+The Pick B choice rests on a single question: is the v15 PL improvement robust across the 80% private split, or is it specific to the 20% public sample? Evidence for robustness: 3 distinct v14/v15-lineage subs all scored 0.38139–0.38192 (consistent); OOF improved by −0.00049 (real CV gain); optimism gap −0.00157 (well-calibrated). Evidence for fragility: improvement is small (within ~2 std of LB noise on 1060 rows).

@@ -1,0 +1,67 @@
+Default metric period is 5 because MAE is/are not implemented for GPU
+Default metric period is 5 because MAE is/are not implemented for GPU
+Default metric period is 5 because MAE is/are not implemented for GPU
+Default metric period is 5 because MAE is/are not implemented for GPU
+Default metric period is 5 because MAE is/are not implemented for GPU
+Train: (20886, 47)  Test (+pseudo): (5300, 47)  pseudo mean=0.478  (source: v14_blend_plstack_v12, LB 0.38189)
+Adversarial weights: mean=1.037 min=0.300 max=1.833
+Features: 85  |  Categoricals: 7
+
+Training CAT-RMSE + CAT-MAE with pseudo-labels & adv weights...
+
+--- Fold 1 ---
+  CAT RMSE+PL  RMSE=0.23302
+  CAT MAE+PL   RMSE=0.23274
+
+--- Fold 2 ---
+  CAT RMSE+PL  RMSE=0.23203
+  CAT MAE+PL   RMSE=0.23133
+
+--- Fold 3 ---
+  CAT RMSE+PL  RMSE=0.23319
+  CAT MAE+PL   RMSE=0.23282
+
+--- Fold 4 ---
+  CAT RMSE+PL  RMSE=0.23764
+  CAT MAE+PL   RMSE=0.23725
+
+--- Fold 5 ---
+  CAT RMSE+PL  RMSE=0.23868
+  CAT MAE+PL   RMSE=0.23786
+
+======================================================================
+Per-model OOF scores
+======================================================================
+  cat_rmse        RMSE=0.23516  custom=0.40847  std=0.0405
+  cat_mae         RMSE=0.23508  custom=0.40793  std=0.0437
+  cat_huber       RMSE=0.23521  custom=0.40848  std=0.0456
+  xgb             RMSE=0.23555  custom=0.40996  std=0.0384
+  cat_rmse_pl     RMSE=0.23490  custom=0.40750  std=0.0421
+  cat_mae_pl      RMSE=0.23439  custom=0.40536  std=0.0482
+
+======================================================================
+Caruana blend (v7.1 + PL candidates)
+======================================================================
+  cat_rmse        w=0.0000
+  cat_mae         w=0.0000
+  cat_huber       w=0.0000
+  xgb             w=0.0150
+  cat_rmse_pl     w=0.0433
+  cat_mae_pl      w=0.9417
+
+Blend OOF RMSE  : 0.23439
+Blend OOF custom: 0.40537
+Pred std        : 0.0477  (target std = 0.2388)
+Linear cal (factor=0.980): custom=0.40537
+Best smoothing w: 0.040  custom=0.40529
+
+Wrote D:\Hackathon\ML Opsidian Genesis\Kaggle\ml-opsidian-genesis-initial-round-26\submissions\v15_pl_main.csv
+
+======================================================================
+Summary
+======================================================================
+v7.1 final OOF cm   : 0.40747 (PL=v7.1)
+v7.2 final OOF cm   : 0.40507 (PL=v7.1)
+v14 PL refresh OOF  : 0.40529 (PL=v12_main)
+Delta v7.2 -> v14   : +0.00022
+Done.
